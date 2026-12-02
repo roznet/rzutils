@@ -41,3 +41,8 @@ Key exports: `GCSimpleGraphView`, `GCSimpleGraphCachedDataSource`, `RZViewConfig
 Small SwiftUI component library: adaptive layout stack, toggled text field, and color extensions for hex/RGB.
 Key exports: `DynamicStack`, `ToggledTextField`, `Color` extensions
 → Full doc: rzutils-swiftui.md
+
+### Columns and Units (planned)
+Planned pure-Swift targets for typed, unit-aware columns and a value-type unit model, portable to Linux, next to the existing `DataFrame` and `GCUnit`. Plan and commitments only, nothing built.
+Key exports (planned): `UnitKey`, `FieldSpec`, `NumericColumn`, `Table`
+→ Full doc: columns-and-units.md
