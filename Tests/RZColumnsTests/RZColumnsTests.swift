@@ -104,6 +104,9 @@ final class RZColumnsTests: XCTestCase {
         XCTAssertEqual(ChartLayout.text(3_725, format: .duration(secondsPerUnit: 1)), "1:02:05")
         XCTAssertEqual(ChartLayout.text(5.9999, format: .duration(secondsPerUnit: 60)), "6:00")
         XCTAssertEqual(ChartLayout.text(150.4, format: .number(decimals: 0)), "150")
+        XCTAssertEqual(ChartLayout.text(-0.0, format: .number(decimals: 0)), "0")
+        XCTAssertEqual(ChartLayout.text(-0.04, format: .number(decimals: 1)), "0.0")
+        XCTAssertEqual(ChartLayout.text(-0.6, format: .number(decimals: 1)), "-0.6")
     }
 
     func testSecondAxisPutsBetterUp() {
