@@ -23,6 +23,7 @@ Objective-C, CoreLocation or Accelerate.
 | Target (name open) | Content | Depends on |
 |---|---|---|
 | `RZUnits` | `UnitKey` (value type, `Sendable`, `Codable` as the existing `GCUnit` string key), `Quantity`, converters (linear, inverse, log), canonical unit per quantity. Later: `UnitFormat`, unit system as a value, axis ticks. | Foundation only |
+| `RZCharts` (or in `RZUtilsSwiftUI`) | `ChartSpec` (axes with unit and ticks, series with mark, colour and role, bands) as a `Codable` value, and `ChartView`, which renders any spec with Swift Charts. Apple platforms only for the view. | `RZColumns`, SwiftUI, Charts |
 | `RZColumns` | `FieldSpec` (key, canonical unit, aggregation rule, zero-is-missing), `NumericColumn` (contiguous doubles, NaN as missing inside, optional at the API, `null` in JSON), `CategoryColumn`, `Table` with a shared index and segments. Later: kernels (resample, rolling by time or distance, cumulative, histogram, quantiles, regression, calendar buckets, downsampling) and `SummaryStats`. | `RZUnits` |
 
 Bridges live in `RZUtilsSwift`, which may depend on Objective-C: `GCUnit` to and from `UnitKey`
@@ -95,8 +96,9 @@ what works and what the new types must cover:
   angular velocity, pressure, aviation gallon). `RZUnits` must cover these quantities and vend a
   Foundation `Dimension` for each.
 - **Graphs use `GCSimpleGraphView`** here as well. The chart description planned for ConnectStats
-  (`ChartSpec` and a Swift Charts view, connectstats doc §6.2) should therefore live in this
-  package (`RZUtilsSwiftUI` or a new target), not in ConnectStats.
+  (`ChartSpec` and a Swift Charts view, connectstats doc §6.2) therefore lives in this
+  package, not in ConnectStats (decided 2026-12-02, S10 in the connectstats doc). Each app keeps
+  the builders that turn its own analyses into a spec.
 - A 60 s bucket table with a versioned config exists (`AggregatedDataOrganizer`, disabled). It is
   the same idea as the versioned derived cache planned for ConnectStats.
 
