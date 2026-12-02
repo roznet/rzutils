@@ -17,3 +17,14 @@ jobs:
       run: swift build -v
     - name: Run tests
       run: swift test -v
+
+  # The pure Swift targets only: Package.swift drops the others on Linux.
+  linux:
+
+    runs-on: ubuntu-latest
+    container: swift:6.0
+
+    steps:
+    - uses: actions/checkout@v4
+    - name: Run tests
+      run: swift test -v
