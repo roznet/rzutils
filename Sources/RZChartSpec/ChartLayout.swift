@@ -137,7 +137,9 @@ public enum ChartLayout {
         guard value.isFinite else { return "" }
         switch format {
         case .number(let decimals):
-            return String(format: "%.\(max(0, decimals))f", value)
+            let text = String(format: "%.\(max(0, decimals))f", value)
+            // Never "-0".
+            return text.hasPrefix("-") && !text.contains(where: { ("1"..."9").contains($0) }) ? String(text.dropFirst()) : text
         case .duration(let secondsPerUnit):
             let total = Int((abs(value) * secondsPerUnit).rounded())
             let sign = value < 0 && total > 0 ? "-" : ""

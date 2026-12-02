@@ -142,12 +142,15 @@ public struct ChartView: View {
                 }
                 .onEnded { _ in pinchStart = nil }
         )
-        .onTapGesture(count: 2) {
-            withAnimation {
-                span = full.upperBound - full.lowerBound
-                scroll = full.lowerBound
+        // Simultaneous: the chart's own selection gesture would win over `onTapGesture`.
+        .simultaneousGesture(
+            TapGesture(count: 2).onEnded {
+                withAnimation {
+                    span = full.upperBound - full.lowerBound
+                    scroll = full.lowerBound
+                }
             }
-        }
+        )
     }
 
     // MARK: Positions
