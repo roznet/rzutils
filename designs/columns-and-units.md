@@ -1,10 +1,17 @@
 # Columns and Units (planned)
 
-> New pure-Swift targets for typed, unit-aware columns and a value-type unit model. Planned, not
+> New pure-Swift targets for typed, unit-aware columns and a value-type unit model. Partly
 > built. They sit next to `RZData.DataFrame` and the Objective-C `GCUnit` / `GCStatsDataSerie`,
 > which stay as they are for the apps that use them.
 
-**Status:** plan agreed for ConnectStats on 2026-12-02. Nothing is built here yet.
+**Status:** plan agreed for ConnectStats on 2026-12-02. Built: `RZUnits` (`UnitKey` only),
+`RZColumns` (`FieldSpec`, `NumericColumn`), `RZChartSpec` (`ChartSpec`, `ChartLayout`), `RZCharts`
+(`ChartView`), and the bridges in `RZUtilsSwift/ColumnBridges.swift`. No conversions or kernels yet.
+
+`ChartLayout` holds everything about a chart that is not drawing: rows in a window, fitted y
+domain, min-max thinning (recorded points only, never an average), ticks, second-axis mapping,
+zoom. `ChartView` is thin on purpose, and needs iOS 17 / macOS 14. `swift test` on Linux builds
+only the pure targets (`#if !os(Linux)` in `Package.swift`).
 **Why, review and decisions:** `designs/stats-graphs-modernization.md` in the
 [connectstats](https://github.com/roznet/connectstats/blob/master/designs/stats-graphs-modernization.md)
 repository. That document is the source for the reasoning (§2 review of this library, §4 data

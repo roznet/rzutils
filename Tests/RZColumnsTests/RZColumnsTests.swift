@@ -1,0 +1,131 @@
+import XCTest
+import Foundation
+import RZUnits
+import RZColumns
+import RZChartSpec
+
+final class RZColumnsTests: XCTestCase {
+
+    let seconds = FieldSpec(key: "elapsed", unit: .second)
+    let hr = FieldSpec(key: "WeightedMeanHeartRate", unit: .bpm, aggregation: .mean(weight: .time), zeroIsMissing: true)
+    let pace = FieldSpec(key: "WeightedMeanSpeed", unit: .minPerKm)
+
+    func column(_ spec: FieldSpec, _ values: [Double?]) -> NumericColumn {
+        NumericColumn(spec: spec, values: values)
+    }
+
+    func series(_ x: [Double], _ y: [Double?], spec: FieldSpec? = nil) -> SeriesSpec {
+        SeriesSpec(id: "s", name: "s", x: column(seconds, x), y: column(spec ?? hr, y))
+    }
+
+    func chart(_ series: [SeriesSpec], fit: AxisSpec.Fit = .all) -> ChartSpec {
+        ChartSpec(title: "t",
+                  x: AxisSpec(label: "time", unit: .second, unitLabel: "", format: .duration(secondsPerUnit: 1)),
+                  y: [AxisSpec(label: "HR", unit: .bpm, unitLabel: "bpm", fit: fit)],
+                  series: series)
+    }
+
+    // MARK: - Column
+
+    func testMissingIsNeverZero() {
+        let c = column(hr, [150, nil, 0, .nan, .infinity])
+        XCTAssertEqual(c[0], 150)
+        for i in 1..<5 { XCTAssertNil(c[i]) }
+        XCTAssertEqual(column(seconds, [0])[0], 0, "0 is a value unless the field says otherwise")
+    }
+
+    func testJSONUsesNullForMissing() throws {
+        let c = column(hr, [150, nil, 152])
+        let data = try JSONEncoder().encode(c)
+        XCTAssertTrue(String(decoding: data, as: UTF8.self).contains("[150,null,152]"))
+        XCTAssertEqual(try JSONDecoder().decode(NumericColumn.self, from: data), c)
+    }
+
+    func testChartSpecRoundTrip() throws {
+        var s = series([0, 1, 2], [150, nil, 152])
+        s.colorBy = .init(values: column(pace, [5, nil, 6]),
+                          axis: AxisSpec(label: "Pace", unit: .minPerKm, unitLabel: "min/km",
+                                         format: .duration(secondsPerUnit: 60), reversed: true))
+        var spec = chart([s], fit: .upTo(quantile: 0.98))
+        spec.bands = [BandSpec(id: "1", name: "Lap 1", start: 0, end: 2)]
+        let data = try JSONEncoder().encode(spec)
+        XCTAssertEqual(try JSONDecoder().decode(ChartSpec.self, from: data), spec)
+    }
+
+    // MARK: - Layout
+
+    func testLineBreaksAtMissing() {
+        let s = series([0, 1, 2, 3, 4], [150, 151, nil, 152, 153])
+        let points = ChartLayout.points(s, in: 0...4, buckets: 100)
+        XCTAssertEqual(points.map(\.y), [150, 151, 152, 153])
+        XCTAssertEqual(points.map(\.segment), [0, 0, 1, 1])
+    }
+
+    func testThinningKeepsPeaksAndRecordedValues() {
+        var y = [Double?](repeating: 140, count: 10_000)
+        y[5_432] = 199
+        y[7_777] = 90
+        let s = series((0..<10_000).map(Double.init), y)
+        let points = ChartLayout.points(s, in: 0...9_999, buckets: 300)
+        XCTAssertLessThanOrEqual(points.count, 602)
+        XCTAssertTrue(points.contains { $0.x == 5_432 && $0.y == 199 })
+        XCTAssertTrue(points.contains { $0.x == 7_777 && $0.y == 90 })
+        XCTAssertEqual(points.map(\.x), points.map(\.x).sorted())
+        XCTAssertEqual(Set(points.map(\.id)).count, points.count)
+    }
+
+    func testDomainFitsTheVisibleWindowOnly() throws {
+        let spec = chart([series([0, 10, 12, 18, 20, 30], [100, 140, 145, 150, 150, 200])])
+        let d = try XCTUnwrap(ChartLayout.domain(spec, yAxis: 0, in: 12...18))
+        XCTAssertGreaterThan(d.lowerBound, 130)
+        XCTAssertLessThan(d.upperBound, 160)
+        XCTAssertNil(ChartLayout.domain(chart([series([0, 1], [nil, nil])]), yAxis: 0, in: 0...1))
+    }
+
+    func testDomainQuantileClipsNearStops() throws {
+        let y: [Double?] = (0..<100).map { _ in 5.0 } + [60]
+        let x = (0..<101).map(Double.init)
+        let s = series(x, y, spec: pace)
+        let all = try XCTUnwrap(ChartLayout.domain(chart([s]), yAxis: 0, in: 0...100))
+        let clipped = try XCTUnwrap(ChartLayout.domain(chart([s], fit: .upTo(quantile: 0.98)), yAxis: 0, in: 0...100))
+        XCTAssertGreaterThan(all.upperBound, 60)
+        XCTAssertLessThan(clipped.upperBound, 6)
+    }
+
+    func testTicks() {
+        XCTAssertEqual(ChartLayout.ticks(139...161, format: .number(decimals: 0)), [140, 150, 160])
+        XCTAssertEqual(ChartLayout.ticks(4.9...7.1, format: .duration(secondsPerUnit: 60)), [5, 6, 7])
+        XCTAssertEqual(ChartLayout.ticks(0...3_600, format: .duration(secondsPerUnit: 1)), [0, 900, 1800, 2700, 3600])
+        XCTAssertEqual(ChartLayout.ticks(1...1, format: .number(decimals: 0)), [])
+    }
+
+    func testText() {
+        XCTAssertEqual(ChartLayout.text(5.5, format: .duration(secondsPerUnit: 60)), "5:30")
+        XCTAssertEqual(ChartLayout.text(3_725, format: .duration(secondsPerUnit: 1)), "1:02:05")
+        XCTAssertEqual(ChartLayout.text(5.9999, format: .duration(secondsPerUnit: 60)), "6:00")
+        XCTAssertEqual(ChartLayout.text(150.4, format: .number(decimals: 0)), "150")
+    }
+
+    func testSecondAxisPutsBetterUp() {
+        XCTAssertEqual(ChartLayout.onFirstAxis(4, from: 4...8, reversed: true, to: 100...180, firstReversed: false), 180)
+        XCTAssertEqual(ChartLayout.onFirstAxis(8, from: 4...8, reversed: true, to: 100...180, firstReversed: false), 100)
+        XCTAssertEqual(ChartLayout.colorFraction(4, domain: 4...8, reversed: true), 1)
+    }
+
+    func testZoomHoldsTheAnchor() {
+        let z = ChartLayout.zoom(span: 1_000, scroll: 0, by: 2, anchor: 0.5, full: 0...1_000, minimumSpan: 30)
+        XCTAssertEqual(z.span, 500)
+        XCTAssertEqual(z.scroll, 250)
+        let out = ChartLayout.zoom(span: 500, scroll: 400, by: 0.1, anchor: 0.5, full: 0...1_000, minimumSpan: 30)
+        XCTAssertEqual(out.span, 1_000)
+        XCTAssertEqual(out.scroll, 0)
+        let least = ChartLayout.zoom(span: 100, scroll: 0, by: 100, anchor: 0, full: 0...1_000, minimumSpan: 30)
+        XCTAssertEqual(least.span, 30)
+    }
+
+    func testNearestIgnoresMissingAndFarValues() {
+        let s = series([0, 10, 20], [150, nil, 160])
+        XCTAssertEqual(ChartLayout.nearest(s, to: 4, tolerance: 15), 0)
+        XCTAssertNil(ChartLayout.nearest(s, to: 100, tolerance: 15))
+    }
+}
