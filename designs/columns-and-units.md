@@ -72,8 +72,37 @@ Not part of this plan, listed so they are not lost:
 - `designs/INDEX.md` gives the install URL as `github.com/nickinade/rzutils`. The repository is
   `github.com/roznet/rzutils`.
 
+## What FlightLogStats needs (reviewed at `f057764`, 2026-12-02)
+
+FlightLogStats is the main user of `DataFrame` today (17 typed uses in 5 files) and it shows both
+what works and what the new types must cover:
+
+- **Three parallel frames per flight** in `FlightData`: `DataFrame<Date, Double, Field>`,
+  `DataFrame<Date, String, Field>` and `DataFrame<Date, CLLocationCoordinate2D, Field>`, kept in
+  step by hand. This is the single-value-type limit worked around. `Table` must hold numeric,
+  categorical (string values, not only small integer codes) and position columns on one index.
+  Position is two numeric columns in the core, with a CoreLocation convenience in an Apple-only
+  extension.
+- **Legs are the core analysis**: cut the flight where a categorical value changes
+  (`dataFrameForValueChange`) or on a schedule, then `extractValueStats` and
+  `extractCategoricalStats` per segment. Segmentation by category change and by fixed interval,
+  with numeric and categorical summaries per segment, is a first-class operation of `Table`.
+  It is the same shape as laps in ConnectStats.
+- **Units come from the file** (the log's units line) and are passed to the statistics as a side
+  dictionary. With a unit on each column this dictionary disappears.
+- **Both unit systems are in use**: `GCUnit` (39 references) and Foundation `Measurement` (26),
+  with the aviation dimensions of `RZUtilsSwift` (fuel flow, fuel efficiency, climb gradient,
+  angular velocity, pressure, aviation gallon). `RZUnits` must cover these quantities and vend a
+  Foundation `Dimension` for each.
+- **Graphs use `GCSimpleGraphView`** here as well. The chart description planned for ConnectStats
+  (`ChartSpec` and a Swift Charts view, connectstats doc §6.2) should therefore live in this
+  package (`RZUtilsSwiftUI` or a new target), not in ConnectStats.
+- A 60 s bucket table with a versioned config exists (`AggregatedDataOrganizer`, disabled). It is
+  the same idea as the versioned derived cache planned for ConnectStats.
+
+FlightLogStats does not have to migrate. `DataFrame` stays.
+
 ## Open
 
 - Target names (`RZUnits` and `RZColumns`, or new types inside `RZData`).
-- What FlightLog1000 and the other apps use of `DataFrame` and which aviation units and
-  quantities they need. Not reviewed: those repositories were not available.
+- Whether `ChartSpec` and its view go in `RZUtilsSwiftUI` or a new target.
