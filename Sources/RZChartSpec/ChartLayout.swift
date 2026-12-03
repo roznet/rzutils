@@ -33,11 +33,14 @@ public enum ChartLayout {
         return a..<max(a, b)
     }
 
-    /// Extent of x over every series.
+    /// Extent of x over every series. A bar series adds half a bar on each side.
     public static func xExtent(_ spec: ChartSpec) -> ClosedRange<Double> {
-        let first = spec.series.compactMap { $0.x.storage.first { !$0.isNaN } }.min()
-        let last = spec.series.compactMap { $0.x.storage.last { !$0.isNaN } }.max()
-        guard let first, let last, last > first else { return 0...1 }
+        let half = { (series: SeriesSpec) in series.mark == .bar ? (series.barWidth ?? 0) / 2 : 0 }
+        let first = spec.series.compactMap { s in s.x.storage.first { !$0.isNaN }.map { $0 - half(s) } }.min()
+        let last = spec.series.compactMap { s in s.x.storage.last { !$0.isNaN }.map { $0 + half(s) } }.max()
+        guard let first, let last else { return 0...1 }
+        // One bar, or one point: give it room instead of an empty range.
+        guard last > first else { return (first - 0.5)...(first + 0.5) }
         return first...last
     }
 
@@ -56,10 +59,13 @@ public enum ChartLayout {
     public static func domain(_ spec: ChartSpec, yAxis: Int, in window: ClosedRange<Double>) -> ClosedRange<Double>? {
         guard spec.y.indices.contains(yAxis) else { return nil }
         let columns = spec.series.filter { $0.yAxis == yAxis }.map { (x: $0.x, y: $0.y) }
-        return domain(columns, fit: spec.y[yAxis].fit, in: window)
+        return domain(columns, fit: spec.y[yAxis].fit, includesZero: spec.y[yAxis].includesZero, in: window)
     }
 
+    /// - Parameter includesZero: the domain reaches 0, with the margin only on the side
+    ///   away from 0, so bars start exactly at 0.
     public static func domain(_ columns: [(x: NumericColumn, y: NumericColumn)], fit: AxisSpec.Fit,
+                              includesZero: Bool = false,
                               in window: ClosedRange<Double>) -> ClosedRange<Double>? {
         var values: [Double] = []
         for (x, y) in columns {
@@ -73,6 +79,11 @@ public enum ChartLayout {
         var hi = values[values.count - 1]
         if case .upTo(let quantile) = fit {
             hi = values[Int(Double(values.count - 1) * min(max(quantile, 0), 1))]
+        }
+        if includesZero {
+            let low = min(lo, 0), high = max(hi, 0)
+            let pad = max((high - low) * 0.06, 1e-3 * max(abs(high), abs(low), 1))
+            return (low < 0 ? low - pad : low)...(high > 0 || low == 0 ? high + pad : high)
         }
         let pad = max((hi - lo) * 0.06, 1e-3 * max(abs(hi), 1))
         return (lo - pad)...(hi + pad)
@@ -115,12 +126,16 @@ public enum ChartLayout {
 
     // MARK: Ticks
 
-    public static func ticks(_ domain: ClosedRange<Double>, format: AxisSpec.Format, count: Int = 4) -> [Double] {
+    /// - Parameter calendar: for a date axis only: tick dates and week start.
+    public static func ticks(_ domain: ClosedRange<Double>, format: AxisSpec.Format, count: Int = 4,
+                             calendar: Calendar = .current) -> [Double] {
         let span = domain.upperBound - domain.lowerBound
         guard span > 0, span.isFinite, count > 0 else { return [] }
         let raw = span / Double(count)
         let step: Double
         switch format {
+        case .date(let unit):
+            return dateTicks(domain, unit: unit, count: count, calendar: calendar)
         case .number:
             let magnitude = pow(10, floor(log10(raw)))
             step = ([1, 2, 5, 10].first { $0 * magnitude >= raw } ?? 10) * magnitude
@@ -132,10 +147,72 @@ public enum ChartLayout {
         return Array(stride(from: first, through: domain.upperBound, by: step))
     }
 
+    /// Rough length of a unit, only to choose how many units go between two ticks.
+    static func seconds(_ unit: AxisSpec.DateUnit) -> Double {
+        switch unit {
+        case .day: return 86_400
+        case .week: return 7 * 86_400
+        case .month: return 30.44 * 86_400
+        case .year: return 365.25 * 86_400
+        }
+    }
+
+    static func component(_ unit: AxisSpec.DateUnit) -> Calendar.Component {
+        switch unit {
+        case .day: return .day
+        case .week: return .weekOfYear
+        case .month: return .month
+        case .year: return .year
+        }
+    }
+
+    /// Starts of `unit` (every 1, 2, 3... units) inside the domain, at most about `count`.
+    static func dateTicks(_ domain: ClosedRange<Double>, unit: AxisSpec.DateUnit, count: Int,
+                          calendar: Calendar) -> [Double] {
+        let multiples: [Int]
+        switch unit {
+        case .day: multiples = [1, 2, 7, 14, 28]
+        case .week: multiples = [1, 2, 4, 8, 13, 26, 52]
+        case .month: multiples = [1, 2, 3, 6, 12, 24]
+        case .year: multiples = [1, 2, 5, 10, 20, 50]
+        }
+        let units = (domain.upperBound - domain.lowerBound) / seconds(unit)
+        let step = multiples.first { units / Double($0) <= Double(count) } ?? multiples[multiples.count - 1]
+        let calendarUnit = component(unit)
+        let low = Date(timeIntervalSince1970: domain.lowerBound)
+        guard var date = calendar.dateInterval(of: calendarUnit, for: low)?.start else { return [] }
+        if date < low, let next = calendar.date(byAdding: calendarUnit, value: 1, to: date) {
+            date = next
+        }
+        var result: [Double] = []
+        while date.timeIntervalSince1970 <= domain.upperBound, result.count < 1000 {
+            result.append(date.timeIntervalSince1970)
+            guard let next = calendar.date(byAdding: calendarUnit, value: step, to: date) else { break }
+            date = next
+        }
+        return result
+    }
+
     /// Value as text, without its unit.
-    public static func text(_ value: Double, format: AxisSpec.Format) -> String {
+    /// - Parameter calendar: for a date axis only: its locale and time zone write the date.
+    public static func text(_ value: Double, format: AxisSpec.Format,
+                            calendar: Calendar = .current) -> String {
         guard value.isFinite else { return "" }
         switch format {
+        case .date(let unit):
+            let template: String
+            switch unit {
+            case .day, .week: template = "dMMM"
+            case .month: template = "MMMyy"
+            case .year: template = "y"
+            }
+            let locale = calendar.locale ?? Locale.current
+            let formatter = DateFormatter()
+            formatter.calendar = calendar
+            formatter.locale = locale
+            formatter.timeZone = calendar.timeZone
+            formatter.dateFormat = DateFormatter.dateFormat(fromTemplate: template, options: 0, locale: locale) ?? template
+            return formatter.string(from: Date(timeIntervalSince1970: value))
         case .number(let decimals):
             let text = String(format: "%.\(max(0, decimals))f", value)
             // Never "-0".
