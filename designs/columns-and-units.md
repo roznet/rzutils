@@ -10,7 +10,11 @@
 
 `ChartLayout` holds everything about a chart that is not drawing: rows in a window, fitted y
 domain, min-max thinning (recorded points only, never an average), ticks, second-axis mapping,
-zoom. `ChartView` is thin on purpose, and needs iOS 17 / macOS 14. `swift test` on Linux builds
+zoom. Date axes (`Format.date(unit:)`, x in seconds since 1970) tick on calendar unit
+starts in a calendar the renderer is given (the app's week start), `includesZero` keeps
+bars of totals anchored at 0, and a bar series can carry its bucket width. `ChartView(interactive: false)`
+is a still picture for cards inside a scroll view (no scroll, zoom, ruler or selection gesture).
+No log axis yet. `ChartView` is thin on purpose, and needs iOS 17 / macOS 14. `swift test` on Linux builds
 only the pure targets (`#if !os(Linux)` in `Package.swift`).
 **Why, review and decisions:** `designs/stats-graphs-modernization.md` in the
 [connectstats](https://github.com/roznet/connectstats/blob/master/designs/stats-graphs-modernization.md)

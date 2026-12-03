@@ -34,6 +34,9 @@ public struct ChartStyle: Sendable {
 
 /// Renders any `ChartSpec` with Swift Charts: horizontal scroll, pinch zoom on x only, y
 /// fitted to what is visible, a ruler on touch and hold, double tap to reset.
+/// With `interactive: false` it is a still picture (a card in a scroll view, which opens
+/// the full chart on tap): no scroll, zoom or ruler, so it never takes the scroll view's
+/// gestures.
 @available(iOS 17, macOS 14, *)
 public struct ChartView: View {
     let spec: ChartSpec
@@ -41,6 +44,9 @@ public struct ChartView: View {
     /// x distance within which the ruler shows a recorded value.
     let rulerTolerance: Double
     let minimumSpan: Double
+    let interactive: Bool
+    /// Date axes: tick dates, week start, locale and time zone of the labels.
+    let calendar: Calendar
 
     @State private var span: Double
     @State private var scroll: Double
@@ -48,11 +54,14 @@ public struct ChartView: View {
     @State private var selected: Double?
     @State private var plotWidth: Double = 350
 
-    public init(spec: ChartSpec, style: ChartStyle, rulerTolerance: Double = 15, minimumSpan: Double = 30) {
+    public init(spec: ChartSpec, style: ChartStyle, rulerTolerance: Double = 15, minimumSpan: Double = 30,
+                interactive: Bool = true, calendar: Calendar = .current) {
         self.spec = spec
         self.style = style
         self.rulerTolerance = rulerTolerance
         self.minimumSpan = minimumSpan
+        self.interactive = interactive
+        self.calendar = calendar
         let full = ChartLayout.xExtent(spec)
         _span = State(initialValue: full.upperBound - full.lowerBound)
         _scroll = State(initialValue: full.lowerBound)
@@ -91,14 +100,17 @@ public struct ChartView: View {
         .chartXScale(domain: full)
         .chartYScale(domain: .automatic(includesZero: false, reversed: spec.y.first?.reversed ?? false,
                                         dataType: Double.self) { $0 = [main.lowerBound, main.upperBound] })
-        .chartScrollableAxes(.horizontal)
+        .chartScrollableAxes(interactive ? .horizontal : [])
         .chartXVisibleDomain(length: span)
         .chartScrollPosition(x: $scroll)
-        .chartXSelection(value: $selected)
+        .modifier(Selection(enabled: interactive, selected: $selected))
         .chartXAxis {
-            AxisMarks(values: ChartLayout.ticks(drawn, format: spec.x.format, count: Int(4 * screens))) { value in
+            AxisMarks(values: ChartLayout.ticks(drawn, format: spec.x.format, count: Int(4 * screens),
+                                                calendar: calendar)) { value in
                 AxisGridLine()
-                AxisValueLabel { Text(ChartLayout.text(value.as(Double.self) ?? 0, format: spec.x.format)) }
+                AxisValueLabel {
+                    Text(ChartLayout.text(value.as(Double.self) ?? 0, format: spec.x.format, calendar: calendar))
+                }
             }
         }
         .chartYAxis {
@@ -140,7 +152,8 @@ public struct ChartView: View {
                     span = zoomed.span
                     scroll = zoomed.scroll
                 }
-                .onEnded { _ in pinchStart = nil }
+                .onEnded { _ in pinchStart = nil },
+            including: interactive ? .all : .subviews
         )
         // Simultaneous: the chart's own selection gesture would win over `onTapGesture`.
         .simultaneousGesture(
@@ -149,7 +162,8 @@ public struct ChartView: View {
                     span = full.upperBound - full.lowerBound
                     scroll = full.lowerBound
                 }
-            }
+            },
+            including: interactive ? .all : .subviews
         )
     }
 
@@ -169,6 +183,20 @@ public struct ChartView: View {
             y = onFirst(y, axis: spec.y[1], from: other, main: main)
         }
         return Positioned(id: p.id, x: p.x, y: min(max(y, main.lowerBound), main.upperBound), segment: p.segment)
+    }
+
+    /// A selection gesture, even on a constant binding, would take drags from a scroll view.
+    private struct Selection: ViewModifier {
+        let enabled: Bool
+        @Binding var selected: Double?
+
+        func body(content: Content) -> some View {
+            if enabled {
+                content.chartXSelection(value: $selected)
+            } else {
+                content
+            }
+        }
     }
 
     struct Positioned: Identifiable {
@@ -203,10 +231,18 @@ public struct ChartView: View {
                         .foregroundStyle(color(series))
                         .symbolSize(12)
                 case .bar:
-                    BarMark(x: .value("x", p.x), yStart: .value("base", main.lowerBound), yEnd: .value("y", p.y))
-                        .foregroundStyle(color(series))
+                    if let width = series.barWidth, width > 0 {
+                        // A gap of a fifth of the bucket between bars.
+                        BarMark(xStart: .value("start", p.x - width * 0.4), xEnd: .value("end", p.x + width * 0.4),
+                                yStart: .value("base", base(main)), yEnd: .value("y", p.y))
+                            .foregroundStyle(color(series))
+                            .cornerRadius(3)
+                    } else {
+                        BarMark(x: .value("x", p.x), yStart: .value("base", base(main)), yEnd: .value("y", p.y))
+                            .foregroundStyle(color(series))
+                    }
                 case .area:
-                    AreaMark(x: .value("x", p.x), yStart: .value("base", main.lowerBound), yEnd: .value("y", p.y),
+                    AreaMark(x: .value("x", p.x), yStart: .value("base", base(main)), yEnd: .value("y", p.y),
                              series: .value("s", "\(series.id)\(p.segment)"))
                         .foregroundStyle(color(series).opacity(0.3))
                 case .line, .step:
@@ -217,6 +253,11 @@ public struct ChartView: View {
                 }
             }
         }
+    }
+
+    /// Where bars and areas start: 0 when the axis includes it, else the bottom.
+    private func base(_ main: ClosedRange<Double>) -> Double {
+        spec.y.first?.includesZero == true && main.contains(0) ? 0 : main.lowerBound
     }
 
     private func color(_ series: SeriesSpec) -> Color {
@@ -247,7 +288,7 @@ public struct ChartView: View {
 
     private func ruler(at x: Double) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(ChartLayout.text(x, format: spec.x.format)).foregroundStyle(style.secondary)
+            Text(ChartLayout.text(x, format: spec.x.format, calendar: calendar)).foregroundStyle(style.secondary)
             ForEach(spec.series) { series in
                 if let row = ChartLayout.nearest(series, to: x, tolerance: rulerTolerance) {
                     if spec.y.indices.contains(series.yAxis), let value = series.y[row] {

@@ -131,4 +131,79 @@ final class RZColumnsTests: XCTestCase {
         XCTAssertEqual(ChartLayout.nearest(s, to: 4, tolerance: 15), 0)
         XCTAssertNil(ChartLayout.nearest(s, to: 100, tolerance: 15))
     }
+
+    // MARK: - Dates, bars, zero
+
+    /// UTC, week starting Monday, English: the tests do not depend on the machine.
+    var utcMonday: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "UTC")!
+        c.firstWeekday = 2
+        c.locale = Locale(identifier: "en_GB")
+        return c
+    }
+
+    func date(_ y: Int, _ m: Int, _ d: Int) -> Double {
+        utcMonday.date(from: DateComponents(year: y, month: m, day: d))!.timeIntervalSince1970
+    }
+
+    func testDateTicksFallOnUnitStarts() {
+        let months = ChartLayout.ticks(date(2026, 1, 15)...date(2026, 12, 20), format: .date(unit: .month),
+                                       count: 12, calendar: utcMonday)
+        XCTAssertEqual(months.first, date(2026, 2, 1), "first start inside the domain")
+        XCTAssertEqual(months.count, 11)
+        let fewer = ChartLayout.ticks(date(2026, 1, 1)...date(2026, 12, 31), format: .date(unit: .month),
+                                      count: 4, calendar: utcMonday)
+        XCTAssertEqual(fewer, [date(2026, 1, 1), date(2026, 4, 1), date(2026, 7, 1), date(2026, 10, 1)])
+        // 2026-12-03 is a Thursday: the week starts on Monday 2026-11-30.
+        let weeks = ChartLayout.ticks(date(2026, 11, 30)...date(2026, 12, 13), format: .date(unit: .week),
+                                      count: 4, calendar: utcMonday)
+        XCTAssertEqual(weeks, [date(2026, 11, 30), date(2026, 12, 7)])
+        var sunday = utcMonday
+        sunday.firstWeekday = 1
+        XCTAssertEqual(ChartLayout.ticks(date(2026, 11, 29)...date(2026, 12, 6), format: .date(unit: .week),
+                                         count: 4, calendar: sunday).first, date(2026, 11, 29))
+    }
+
+    func testDateText() {
+        XCTAssertEqual(ChartLayout.text(date(2026, 3, 1), format: .date(unit: .year), calendar: utcMonday), "2026")
+        XCTAssertTrue(ChartLayout.text(date(2026, 3, 9), format: .date(unit: .week), calendar: utcMonday).contains("9"))
+        XCTAssertTrue(ChartLayout.text(date(2026, 3, 9), format: .date(unit: .month), calendar: utcMonday).contains("26"))
+    }
+
+    func testZeroIsIncludedForBars() throws {
+        let s = series([0, 1, 2], [120, 150, 140])
+        var spec = chart([s])
+        XCTAssertGreaterThan(try XCTUnwrap(ChartLayout.domain(spec, yAxis: 0, in: 0...2)).lowerBound, 100)
+        spec.y[0].includesZero = true
+        let d = try XCTUnwrap(ChartLayout.domain(spec, yAxis: 0, in: 0...2))
+        XCTAssertEqual(d.lowerBound, 0, "bars start exactly at 0")
+        XCTAssertGreaterThan(d.upperBound, 150)
+        let negative = try XCTUnwrap(ChartLayout.domain([(x: column(seconds, [0, 1]), y: column(seconds, [-5, -2]))],
+                                                        fit: .all, includesZero: true, in: 0...1))
+        XCTAssertEqual(negative.upperBound, 0)
+        XCTAssertLessThan(negative.lowerBound, -5)
+    }
+
+    func testBarWidthWidensTheExtent() {
+        var s = series([10, 20, 30], [1, 2, 3])
+        XCTAssertEqual(ChartLayout.xExtent(chart([s])), 10...30)
+        s.mark = .bar
+        s.barWidth = 10
+        XCTAssertEqual(ChartLayout.xExtent(chart([s])), 5...35)
+        var one = series([10], [1])
+        one.mark = .bar
+        one.barWidth = 4
+        XCTAssertEqual(ChartLayout.xExtent(chart([one])), 8...12)
+    }
+
+    func testOldSpecWithoutIncludesZeroDecodes() throws {
+        let json = #"{"label":"HR","unit":"bpm","unitLabel":"bpm","format":{"number":{"decimals":0}},"reversed":false,"fit":{"all":{}}}"#
+        let axis = try JSONDecoder().decode(AxisSpec.self, from: Data(json.utf8))
+        XCTAssertFalse(axis.includesZero)
+        var withDate = axis
+        withDate.format = .date(unit: .month)
+        withDate.includesZero = true
+        XCTAssertEqual(try JSONDecoder().decode(AxisSpec.self, from: JSONEncoder().encode(withDate)), withDate)
+    }
 }

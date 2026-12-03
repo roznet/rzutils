@@ -27,6 +27,15 @@ public struct AxisSpec: Equatable, Sendable, Codable {
         case number(decimals: Int)
         /// Base 60, "m:ss" or "h:mm:ss". 1 for elapsed seconds, 60 for a pace in minutes.
         case duration(secondsPerUnit: Double)
+        /// Values are seconds since 1970 (`Date.timeIntervalSince1970`). Ticks fall on the
+        /// start of a calendar `unit` (or a multiple of it), in the calendar the renderer is
+        /// given, so a week starts on the user's first weekday.
+        case date(unit: DateUnit)
+    }
+
+    /// Calendar unit of a date axis: where its ticks fall and how they are written.
+    public enum DateUnit: String, Equatable, Sendable, Codable, CaseIterable {
+        case day, week, month, year
     }
 
     /// How a domain is fitted to the visible values.
@@ -45,15 +54,35 @@ public struct AxisSpec: Equatable, Sendable, Codable {
     /// Lower is better (pace): low values at the top.
     public var reversed: Bool
     public var fit: Fit
+    /// The domain always reaches 0: a bar of totals must start at 0, or the smallest bar
+    /// reads as nothing.
+    public var includesZero: Bool
 
     public init(label: String, unit: UnitKey, unitLabel: String, format: Format = .number(decimals: 0),
-                reversed: Bool = false, fit: Fit = .all) {
+                reversed: Bool = false, fit: Fit = .all, includesZero: Bool = false) {
         self.label = label
         self.unit = unit
         self.unitLabel = unitLabel
         self.format = format
         self.reversed = reversed
         self.fit = fit
+        self.includesZero = includesZero
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case label, unit, unitLabel, format, reversed, fit, includesZero
+    }
+
+    /// A spec encoded before `includesZero` existed still decodes.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        label = try c.decode(String.self, forKey: .label)
+        unit = try c.decode(UnitKey.self, forKey: .unit)
+        unitLabel = try c.decode(String.self, forKey: .unitLabel)
+        format = try c.decode(Format.self, forKey: .format)
+        reversed = try c.decode(Bool.self, forKey: .reversed)
+        fit = try c.decode(Fit.self, forKey: .fit)
+        includesZero = try c.decodeIfPresent(Bool.self, forKey: .includesZero) ?? false
     }
 }
 
@@ -91,9 +120,14 @@ public struct SeriesSpec: Equatable, Sendable, Codable, Identifiable {
     public var colorIndex: Int
     public var colorBy: ColorBy?
     public var role: Role
+    /// Width of each bar in x units (a bucket of a week is 7 days of seconds). `nil`: the
+    /// renderer's default. Only for `.bar`; the x extent grows by half of it on each side
+    /// so the first and last bars are not cut.
+    public var barWidth: Double?
 
     public init(id: String, name: String, mark: Mark = .line, x: NumericColumn, y: NumericColumn,
-                yAxis: Int = 0, colorIndex: Int = 0, colorBy: ColorBy? = nil, role: Role = .main) {
+                yAxis: Int = 0, colorIndex: Int = 0, colorBy: ColorBy? = nil, role: Role = .main,
+                barWidth: Double? = nil) {
         self.id = id
         self.name = name
         self.mark = mark
@@ -103,6 +137,7 @@ public struct SeriesSpec: Equatable, Sendable, Codable, Identifiable {
         self.colorIndex = colorIndex
         self.colorBy = colorBy
         self.role = role
+        self.barWidth = barWidth
     }
 }
 
