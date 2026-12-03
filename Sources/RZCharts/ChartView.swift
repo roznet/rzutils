@@ -265,11 +265,10 @@ public struct ChartView: View {
     @ChartContentBuilder
     private func barMark(_ p: Positioned, width: Double?, base: Double, color: Color) -> some ChartContent {
         if let width, width > 0 {
-            // A gap of a fifth of the bucket between bars.
-            let start: Double = p.x - width * 0.4
-            let end: Double = p.x + width * 0.4
-            BarMark(xStart: .value("start", start), xEnd: .value("end", end),
-                    yStart: .value("base", base), yEnd: .value("y", p.y))
+            // BarMark has no form with both x and y ranges: a rectangle over 80% of the
+            // bucket, a gap of a fifth between bars.
+            RectangleMark(xStart: .value("start", p.x - width * 0.4), xEnd: .value("end", p.x + width * 0.4),
+                          yStart: .value("base", base), yEnd: .value("y", p.y))
                 .foregroundStyle(color)
                 .cornerRadius(3)
         } else {
