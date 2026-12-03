@@ -215,43 +215,66 @@ public struct ChartView: View {
             let domain = ChartLayout.domain([(x: series.x, y: colorBy.values)], fit: colorBy.axis.fit, in: window) ?? 0...1
             let segments = Dictionary(grouping: points, by: \.segment).sorted { $0.key < $1.key }
             ForEach(segments, id: \.key) { segment, line in
-                let gradient = LinearGradient(stops: stops(line, colorBy: colorBy, domain: domain),
-                                              startPoint: .leading, endPoint: .trailing)
-                ForEach(line) { p in
-                    LineMark(x: .value("x", p.x), y: .value("y", p.y), series: .value("s", "\(series.id)\(segment)"))
-                        .foregroundStyle(gradient)
-                        .lineStyle(StrokeStyle(lineWidth: 2))
-                }
+                gradientLine(line, id: "\(series.id)\(segment)",
+                             gradient: LinearGradient(stops: stops(line, colorBy: colorBy, domain: domain),
+                                                      startPoint: .leading, endPoint: .trailing))
             }
         } else {
             ForEach(points) { p in
-                switch series.mark {
-                case .point:
-                    PointMark(x: .value("x", p.x), y: .value("y", p.y))
-                        .foregroundStyle(color(series))
-                        .symbolSize(12)
-                case .bar:
-                    if let width = series.barWidth, width > 0 {
-                        // A gap of a fifth of the bucket between bars.
-                        BarMark(xStart: .value("start", p.x - width * 0.4), xEnd: .value("end", p.x + width * 0.4),
-                                yStart: .value("base", base(main)), yEnd: .value("y", p.y))
-                            .foregroundStyle(color(series))
-                            .cornerRadius(3)
-                    } else {
-                        BarMark(x: .value("x", p.x), yStart: .value("base", base(main)), yEnd: .value("y", p.y))
-                            .foregroundStyle(color(series))
-                    }
-                case .area:
-                    AreaMark(x: .value("x", p.x), yStart: .value("base", base(main)), yEnd: .value("y", p.y),
-                             series: .value("s", "\(series.id)\(p.segment)"))
-                        .foregroundStyle(color(series).opacity(0.3))
-                case .line, .step:
-                    LineMark(x: .value("x", p.x), y: .value("y", p.y), series: .value("s", "\(series.id)\(p.segment)"))
-                        .interpolationMethod(series.mark == .step ? .stepEnd : .linear)
-                        .foregroundStyle(color(series))
-                        .lineStyle(StrokeStyle(lineWidth: series.role == .highlight ? 2.5 : 1.5))
-                }
+                mark(p, series: series, base: base(main))
             }
+        }
+    }
+
+    @ChartContentBuilder
+    private func gradientLine(_ line: [Positioned], id: String, gradient: LinearGradient) -> some ChartContent {
+        ForEach(line) { p in
+            LineMark(x: .value("x", p.x), y: .value("y", p.y), series: .value("s", id))
+                .foregroundStyle(gradient)
+                .lineStyle(StrokeStyle(lineWidth: 2))
+        }
+    }
+
+    /// One point of a series without a colour gradient. Split from `marks` so each builder
+    /// stays small enough for the type checker.
+    @ChartContentBuilder
+    private func mark(_ p: Positioned, series: SeriesSpec, base: Double) -> some ChartContent {
+        let id = "\(series.id)\(p.segment)"
+        let color: Color = self.color(series)
+        switch series.mark {
+        case .point:
+            PointMark(x: .value("x", p.x), y: .value("y", p.y))
+                .foregroundStyle(color)
+                .symbolSize(12)
+        case .bar:
+            barMark(p, width: series.barWidth, base: base, color: color)
+        case .area:
+            AreaMark(x: .value("x", p.x), yStart: .value("base", base), yEnd: .value("y", p.y),
+                     series: .value("s", id))
+                .foregroundStyle(color.opacity(0.3))
+        case .line, .step:
+            let interpolation: InterpolationMethod = series.mark == .step ? .stepEnd : .linear
+            let lineWidth: CGFloat = series.role == .highlight ? 2.5 : 1.5
+            LineMark(x: .value("x", p.x), y: .value("y", p.y), series: .value("s", id))
+                .interpolationMethod(interpolation)
+                .foregroundStyle(color)
+                .lineStyle(StrokeStyle(lineWidth: lineWidth))
+        }
+    }
+
+    @ChartContentBuilder
+    private func barMark(_ p: Positioned, width: Double?, base: Double, color: Color) -> some ChartContent {
+        if let width, width > 0 {
+            // A gap of a fifth of the bucket between bars.
+            let start: Double = p.x - width * 0.4
+            let end: Double = p.x + width * 0.4
+            BarMark(xStart: .value("start", start), xEnd: .value("end", end),
+                    yStart: .value("base", base), yEnd: .value("y", p.y))
+                .foregroundStyle(color)
+                .cornerRadius(3)
+        } else {
+            BarMark(x: .value("x", p.x), yStart: .value("base", base), yEnd: .value("y", p.y))
+                .foregroundStyle(color)
         }
     }
 
