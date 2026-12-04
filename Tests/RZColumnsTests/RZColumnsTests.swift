@@ -206,4 +206,39 @@ final class RZColumnsTests: XCTestCase {
         withDate.includesZero = true
         XCTAssertEqual(try JSONDecoder().decode(AxisSpec.self, from: JSONEncoder().encode(withDate)), withDate)
     }
+
+    // MARK: - Log x
+
+    func testLogPlottedDropsNonPositiveRowsAndTakesLog10() throws {
+        var spec = chart([series([0, 1, 10, 100], [150, 140, 130, 120])])
+        spec.x.scale = .log
+        let plotted = ChartLayout.logPlotted(spec)
+        let one = try XCTUnwrap(plotted.series.first)
+        XCTAssertEqual(Array(one.x.storage), [0, 1, 2])
+        XCTAssertEqual(one.y[0], 140, "rows stay aligned after the drop")
+        XCTAssertEqual(ChartLayout.xExtent(plotted), 0...2)
+        XCTAssertEqual(ChartLayout.logPlotted(chart([series([0, 1], [1, 2])])), chart([series([0, 1], [1, 2])]),
+                       "a linear spec is unchanged")
+    }
+
+    func testLogTicks() {
+        // 1 s to 5 h of a power curve.
+        let ticks = ChartLayout.logTicks(0...log10(18_000), format: .duration(secondsPerUnit: 1), count: 5)
+        XCTAssertLessThanOrEqual(ticks.count, 6)
+        XCTAssertEqual(ticks.first.map { pow(10, $0) } ?? 0, 1, accuracy: 1e-9)
+        XCTAssertTrue(ticks.contains { abs(pow(10, $0) - 60) < 1e-6 }, "1 min")
+        XCTAssertEqual(zip(ticks, ticks.dropFirst()).allSatisfy { $0 < $1 }, true)
+        let numbers = ChartLayout.logTicks(log10(3)...log10(400), format: .number(decimals: 0), count: 10)
+        XCTAssertEqual(numbers.map { (pow(10, $0) * 1000).rounded() / 1000 }, [5, 10, 20, 50, 100, 200])
+        XCTAssertEqual(ChartLayout.logTicks(1...1, format: .number(decimals: 0)), [])
+    }
+
+    func testOldSpecWithoutScaleDecodesAsLinear() throws {
+        let json = #"{"label":"HR","unit":"bpm","unitLabel":"bpm","format":{"number":{"decimals":0}},"reversed":false,"fit":{"all":{}}}"#
+        let axis = try JSONDecoder().decode(AxisSpec.self, from: Data(json.utf8))
+        XCTAssertEqual(axis.scale, .linear)
+        var log = axis
+        log.scale = .log
+        XCTAssertEqual(try JSONDecoder().decode(AxisSpec.self, from: JSONEncoder().encode(log)), log)
+    }
 }
