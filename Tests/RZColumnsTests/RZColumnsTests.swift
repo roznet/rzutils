@@ -225,11 +225,16 @@ final class RZColumnsTests: XCTestCase {
         // 1 s to 5 h of a power curve.
         let ticks = ChartLayout.logTicks(0...log10(18_000), format: .duration(secondsPerUnit: 1), count: 5)
         XCTAssertLessThanOrEqual(ticks.count, 6)
-        XCTAssertEqual(ticks.first.map { pow(10, $0) } ?? 0, 1, accuracy: 1e-9)
-        XCTAssertTrue(ticks.contains { abs(pow(10, $0) - 60) < 1e-6 }, "1 min")
+        let seconds: [Double] = ticks.map { (value: Double) -> Double in pow(10, value) }
+        XCTAssertEqual(seconds.first ?? 0, 1, accuracy: 1e-9)
+        XCTAssertTrue(seconds.contains { abs($0 - 60) < 1e-6 }, "1 min")
         XCTAssertEqual(zip(ticks, ticks.dropFirst()).allSatisfy { $0 < $1 }, true)
         let numbers = ChartLayout.logTicks(log10(3)...log10(400), format: .number(decimals: 0), count: 10)
-        XCTAssertEqual(numbers.map { (pow(10, $0) * 1000).rounded() / 1000 }, [5, 10, 20, 50, 100, 200])
+        let values: [Double] = numbers.map { (value: Double) -> Double in
+            let real: Double = pow(10, value)
+            return (real * 1000).rounded() / 1000
+        }
+        XCTAssertEqual(values, [5, 10, 20, 50, 100, 200])
         XCTAssertEqual(ChartLayout.logTicks(1...1, format: .number(decimals: 0)), [])
     }
 

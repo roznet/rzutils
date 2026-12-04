@@ -266,7 +266,8 @@ public enum ChartLayout {
     public static func logTicks(_ domain: ClosedRange<Double>, format: AxisSpec.Format, count: Int = 5) -> [Double] {
         guard domain.upperBound > domain.lowerBound, domain.lowerBound.isFinite, domain.upperBound.isFinite,
               count > 0 else { return [] }
-        let low = pow(10, domain.lowerBound), high = pow(10, domain.upperBound)
+        let low: Double = pow(10, domain.lowerBound)
+        let high: Double = pow(10, domain.upperBound)
         var candidates: [Double]
         switch format {
         case .duration(let secondsPerUnit):
@@ -274,17 +275,31 @@ public enum ChartLayout {
             candidates = seconds.map { $0 / secondsPerUnit }
         case .number, .date:
             let first = Int(floor(domain.lowerBound)), last = Int(ceil(domain.upperBound))
-            candidates = (first...last).flatMap { decade in [1.0, 2, 5].map { $0 * pow(10, Double(decade)) } }
+            candidates = []
+            for decade in first...last {
+                let base: Double = pow(10, Double(decade))
+                candidates += [base, 2 * base, 5 * base]
+            }
         }
-        candidates = candidates.filter { $0 >= low * (1 - 1e-9) && $0 <= high * (1 + 1e-9) }
+        let lowest: Double = low * (1 - 1e-9)
+        let highest: Double = high * (1 + 1e-9)
+        candidates = candidates.filter { $0 >= lowest && $0 <= highest }
         // Keep about `count`, evenly spread in log space.
         while candidates.count > count + 1 {
-            let logs = candidates.map(log10)
+            let logs: [Double] = candidates.map { log10($0) }
             // Drop the tick closest to its left neighbour (never the first).
-            guard let drop = (1..<logs.count).min(by: { logs[$0] - logs[$0 - 1] < logs[$1] - logs[$1 - 1] }) else { break }
+            var drop = 1
+            var smallest = Double.infinity
+            for index in 1..<logs.count {
+                let gap: Double = logs[index] - logs[index - 1]
+                if gap < smallest {
+                    smallest = gap
+                    drop = index
+                }
+            }
             candidates.remove(at: drop)
         }
-        return candidates.map(log10)
+        return candidates.map { log10($0) }
     }
 
     // MARK: Second axis
