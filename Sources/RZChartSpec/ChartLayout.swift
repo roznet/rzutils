@@ -228,6 +228,65 @@ public enum ChartLayout {
         }
     }
 
+    // MARK: Log x
+
+    /// The spec a renderer draws when x is on a log scale: every x (and band) replaced by its
+    /// log10, rows at x <= 0 dropped. Zoom, pan, thinning and the ruler then work as on a
+    /// linear axis; write a tick or the ruler's x with `pow(10, x)`. Other specs unchanged.
+    public static func logPlotted(_ spec: ChartSpec) -> ChartSpec {
+        guard spec.x.scale == .log else { return spec }
+        var rv = spec
+        rv.series = spec.series.map { series in
+            let kept = series.x.storage.indices.filter { series.x.storage[$0] > 0 }
+            var one = series
+            one.x = NumericColumn(spec: series.x.spec, values: kept.map { Optional(log10(series.x.storage[$0])) })
+            one.y = NumericColumn(spec: series.y.spec, values: kept.map { series.y[$0] })
+            if let colorBy = series.colorBy {
+                one.colorBy = SeriesSpec.ColorBy(values: NumericColumn(spec: colorBy.values.spec,
+                                                                       values: kept.map { $0 < colorBy.values.count ? colorBy.values[$0] : nil }),
+                                                 axis: colorBy.axis)
+            }
+            // A bar width has no meaning on a log axis.
+            one.barWidth = nil
+            return one
+        }
+        rv.bands = spec.bands.compactMap { band in
+            guard band.end > 0 else { return nil }
+            var one = band
+            one.start = log10(max(band.start, band.end / 1e6))
+            one.end = log10(band.end)
+            return one
+        }
+        return rv
+    }
+
+    /// Ticks of a log axis, as log10 values (`domain` is in log10 too): 1, 2, 5 per decade
+    /// for numbers, round durations (5 s, 15 s, 1 min, 5 min, 20 min, 1 h...) for a duration,
+    /// thinned to about `count`.
+    public static func logTicks(_ domain: ClosedRange<Double>, format: AxisSpec.Format, count: Int = 5) -> [Double] {
+        guard domain.upperBound > domain.lowerBound, domain.lowerBound.isFinite, domain.upperBound.isFinite,
+              count > 0 else { return [] }
+        let low = pow(10, domain.lowerBound), high = pow(10, domain.upperBound)
+        var candidates: [Double]
+        switch format {
+        case .duration(let secondsPerUnit):
+            let seconds: [Double] = [1, 5, 15, 60, 300, 1200, 3600, 10800, 21600, 43200, 86400]
+            candidates = seconds.map { $0 / secondsPerUnit }
+        case .number, .date:
+            let first = Int(floor(domain.lowerBound)), last = Int(ceil(domain.upperBound))
+            candidates = (first...last).flatMap { decade in [1.0, 2, 5].map { $0 * pow(10, Double(decade)) } }
+        }
+        candidates = candidates.filter { $0 >= low * (1 - 1e-9) && $0 <= high * (1 + 1e-9) }
+        // Keep about `count`, evenly spread in log space.
+        while candidates.count > count + 1 {
+            let logs = candidates.map(log10)
+            // Drop the tick closest to its left neighbour (never the first).
+            guard let drop = (1..<logs.count).min(by: { logs[$0] - logs[$0 - 1] < logs[$1] - logs[$1 - 1] }) else { break }
+            candidates.remove(at: drop)
+        }
+        return candidates.map(log10)
+    }
+
     // MARK: Second axis
 
     /// Where a value of the second axis sits on the first one. When only one of the two is

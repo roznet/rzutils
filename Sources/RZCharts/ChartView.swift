@@ -34,6 +34,8 @@ public struct ChartStyle: Sendable {
 
 /// Renders any `ChartSpec` with Swift Charts: horizontal scroll, pinch zoom on x only, y
 /// fitted to what is visible, a ruler on touch and hold, double tap to reset.
+/// An x with `AxisSpec.scale == .log` is drawn in log10 space (`ChartLayout.logPlotted`), so
+/// zoom and the ruler work the same; `rulerTolerance` and `minimumSpan` are then in decades.
 /// With `interactive: false` it is a still picture (a card in a scroll view, which opens
 /// the full chart on tap): no scroll, zoom or ruler, so it never takes the scroll view's
 /// gestures.
@@ -56,10 +58,13 @@ public struct ChartView: View {
 
     public init(spec: ChartSpec, style: ChartStyle, rulerTolerance: Double = 15, minimumSpan: Double = 30,
                 interactive: Bool = true, calendar: Calendar = .current) {
+        let logX = spec.x.scale == .log
+        let spec = ChartLayout.logPlotted(spec)
         self.spec = spec
         self.style = style
-        self.rulerTolerance = rulerTolerance
-        self.minimumSpan = minimumSpan
+        // The defaults are for seconds; on a log axis they are decades.
+        self.rulerTolerance = logX ? min(rulerTolerance, 0.05) : rulerTolerance
+        self.minimumSpan = logX ? min(minimumSpan, 0.3) : minimumSpan
         self.interactive = interactive
         self.calendar = calendar
         let full = ChartLayout.xExtent(spec)
@@ -105,11 +110,10 @@ public struct ChartView: View {
         .chartScrollPosition(x: $scroll)
         .modifier(Selection(enabled: interactive, selected: $selected))
         .chartXAxis {
-            AxisMarks(values: ChartLayout.ticks(drawn, format: spec.x.format, count: Int(4 * screens),
-                                                calendar: calendar)) { value in
+            AxisMarks(values: xTicks(drawn, count: Int(4 * screens))) { value in
                 AxisGridLine()
                 AxisValueLabel {
-                    Text(ChartLayout.text(value.as(Double.self) ?? 0, format: spec.x.format, calendar: calendar))
+                    Text(xText(value.as(Double.self) ?? 0))
                 }
             }
         }
@@ -165,6 +169,20 @@ public struct ChartView: View {
             },
             including: interactive ? .all : .subviews
         )
+    }
+
+    // MARK: x axis
+
+    private var logX: Bool { spec.x.scale == .log }
+
+    private func xTicks(_ drawn: ClosedRange<Double>, count: Int) -> [Double] {
+        logX ? ChartLayout.logTicks(drawn, format: spec.x.format, count: count + 1)
+            : ChartLayout.ticks(drawn, format: spec.x.format, count: count, calendar: calendar)
+    }
+
+    /// The x as written: a log axis holds log10 values.
+    private func xText(_ x: Double) -> String {
+        ChartLayout.text(logX ? pow(10, x) : x, format: spec.x.format, calendar: calendar)
     }
 
     // MARK: Positions
@@ -310,7 +328,7 @@ public struct ChartView: View {
 
     private func ruler(at x: Double) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(ChartLayout.text(x, format: spec.x.format, calendar: calendar)).foregroundStyle(style.secondary)
+            Text(xText(x)).foregroundStyle(style.secondary)
             ForEach(spec.series) { series in
                 if let row = ChartLayout.nearest(series, to: x, tolerance: rulerTolerance) {
                     if spec.y.indices.contains(series.yAxis), let value = series.y[row] {

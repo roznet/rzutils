@@ -38,6 +38,14 @@ public struct AxisSpec: Equatable, Sendable, Codable {
         case day, week, month, year
     }
 
+    /// How values are placed along the axis. Only for x.
+    public enum Scale: String, Equatable, Sendable, Codable {
+        case linear
+        /// Base 10: a power curve, where 5 s and 5 min both matter. Values must be above 0;
+        /// rows at 0 or below are not drawn.
+        case log
+    }
+
     /// How a domain is fitted to the visible values.
     public enum Fit: Equatable, Sendable, Codable {
         case all
@@ -57,9 +65,10 @@ public struct AxisSpec: Equatable, Sendable, Codable {
     /// The domain always reaches 0: a bar of totals must start at 0, or the smallest bar
     /// reads as nothing.
     public var includesZero: Bool
+    public var scale: Scale
 
     public init(label: String, unit: UnitKey, unitLabel: String, format: Format = .number(decimals: 0),
-                reversed: Bool = false, fit: Fit = .all, includesZero: Bool = false) {
+                reversed: Bool = false, fit: Fit = .all, includesZero: Bool = false, scale: Scale = .linear) {
         self.label = label
         self.unit = unit
         self.unitLabel = unitLabel
@@ -67,13 +76,14 @@ public struct AxisSpec: Equatable, Sendable, Codable {
         self.reversed = reversed
         self.fit = fit
         self.includesZero = includesZero
+        self.scale = scale
     }
 
     enum CodingKeys: String, CodingKey {
-        case label, unit, unitLabel, format, reversed, fit, includesZero
+        case label, unit, unitLabel, format, reversed, fit, includesZero, scale
     }
 
-    /// A spec encoded before `includesZero` existed still decodes.
+    /// A spec encoded before `includesZero` or `scale` existed still decodes.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         label = try c.decode(String.self, forKey: .label)
@@ -83,6 +93,7 @@ public struct AxisSpec: Equatable, Sendable, Codable {
         reversed = try c.decode(Bool.self, forKey: .reversed)
         fit = try c.decode(Fit.self, forKey: .fit)
         includesZero = try c.decodeIfPresent(Bool.self, forKey: .includesZero) ?? false
+        scale = try c.decodeIfPresent(Scale.self, forKey: .scale) ?? .linear
     }
 }
 
