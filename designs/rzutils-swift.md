@@ -85,6 +85,7 @@ Standard unit extensions: `UnitSpeed` (pace: min/km, min/mi, sec/km, fpm), `Unit
 
 - **Property wrapper `Key` pattern**: All wrappers are generic over `Key: RawRepresentable` — define an enum for your settings keys, use it across all wrappers for consistency.
 - **`SecureKeyChainItem`** uses `service` + `account` (key) for identification. Set `value = nil` to delete.
+- **macOS uses the data protection keychain** (`kSecUseDataProtectionKeychain`), like iOS, so `accessible` and access groups apply. An item still in the legacy login keychain is migrated on first read (read, re-saved, legacy copy deleted), so existing users are not signed out; delete clears both. A build without an application identifier (unsigned / ad-hoc, e.g. `swift test`) gets `errSecMissingEntitlement` and falls back to the legacy keychain.
 - **`RegressionManager`** stores reference JSON per test class/method — call `record()` during test, then `verify()` to compare against stored reference.
 
 ## Gotchas
