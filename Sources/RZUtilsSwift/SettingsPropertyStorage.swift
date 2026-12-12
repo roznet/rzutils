@@ -63,7 +63,21 @@ public struct SecureKeyChainItem {
         self.accessible = accessible
     }
     
+    /// Which keychain a query goes to. On iOS there is only one. On macOS,
+    /// `.dataProtection` is the iOS-style keychain (honours `accessible`,
+    /// access groups, no per-app ACL prompts) and is what items are written
+    /// to; `.legacy` is the file-based login keychain that items were written
+    /// to before, read only to migrate them.
+    enum Keychain {
+        case dataProtection
+        case legacy
+    }
+
     var query : [String: Any] {
+        return self.query(in: .dataProtection)
+    }
+
+    func query(in keychain: Keychain) -> [String: Any] {
         var rv : [String : Any] = [:]
         rv[ kSecClass as String] = kSecClassGenericPassword
         rv[ kSecAttrAccount as String] = key
@@ -71,11 +85,39 @@ public struct SecureKeyChainItem {
         if let accessGroup = self.accessGroup {
             rv[ kSecAttrAccessGroup as String] = accessGroup
         }
+        #if os(macOS)
+        if keychain == .dataProtection {
+            rv[ kSecUseDataProtectionKeychain as String] = kCFBooleanTrue
+        }
+        #endif
         return rv
-        
     }
+
+    /// Reads the item. On macOS, an item found only in the legacy keychain is
+    /// moved to the data protection keychain: re-saved there, then deleted
+    /// from the legacy one, so existing users stay signed in.
     func readItem() throws -> Data {
-        var query = self.query
+        do {
+            return try readItem(in: .dataProtection)
+        } catch SecureKeyChainItemError.itemNotFound {
+            #if os(macOS)
+            let data = try readItem(in: .legacy)
+            if (try? self.store(item: data, in: .dataProtection)) != nil {
+                try? self.deleteItem(in: .legacy)
+            }
+            return data
+            #else
+            throw SecureKeyChainItemError.itemNotFound
+            #endif
+        } catch SecureKeyChainItemError.unhandledError(let status) where status == errSecMissingEntitlement {
+            // A build without an application identifier (unsigned, ad-hoc)
+            // cannot use the data protection keychain at all.
+            return try readItem(in: .legacy)
+        }
+    }
+
+    func readItem(in keychain: Keychain) throws -> Data {
+        var query = self.query(in: keychain)
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         query[kSecReturnAttributes as String] = kCFBooleanTrue
         query[kSecReturnData as String] = kCFBooleanTrue
@@ -92,9 +134,26 @@ public struct SecureKeyChainItem {
         }
         return itemData
     }
-    
+
+    /// Update, or add when there is nothing to update.
+    private func store(item: Data, in keychain: Keychain) throws {
+        do {
+            try self.updateItem(item: item, in: keychain)
+        } catch SecureKeyChainItemError.itemNotFound {
+            try self.addItem(item: item, in: keychain)
+        }
+    }
+
     func addItem(item : Data) throws {
-        var query = self.query
+        do {
+            try addItem(item: item, in: .dataProtection)
+        } catch SecureKeyChainItemError.unhandledError(let status) where status == errSecMissingEntitlement {
+            try addItem(item: item, in: .legacy)
+        }
+    }
+
+    func addItem(item : Data, in keychain: Keychain) throws {
+        var query = self.query(in: keychain)
         query[ kSecValueData as String] = item
         if let accessible = self.accessible {
             query[ kSecAttrAccessible as String] = accessible
@@ -103,14 +162,41 @@ public struct SecureKeyChainItem {
         guard status == errSecSuccess else { throw SecureKeyChainItemError.unhandledError(status: status)}
     }
     
+    /// Deletes the item, on macOS from both keychains so a legacy copy
+    /// cannot come back through `readItem`'s migration.
     func deleteItem() throws {
-        let query = self.query
+        #if os(macOS)
+        try? deleteItem(in: .legacy)
+        #endif
+        do {
+            try deleteItem(in: .dataProtection)
+        } catch SecureKeyChainItemError.unhandledError(let status) where status == errSecMissingEntitlement {
+            // Nothing can be there; the legacy copy is already gone.
+        }
+    }
+
+    func deleteItem(in keychain: Keychain) throws {
+        let query = self.query(in: keychain)
         let status = SecItemDelete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw SecureKeyChainItemError.unhandledError(status: status)}
     }
     
     func updateItem(item : Data) throws {
-        let query = self.query
+        do {
+            try updateItem(item: item, in: .dataProtection)
+        } catch SecureKeyChainItemError.itemNotFound {
+            #if os(macOS)
+            // A value written now supersedes one still in the legacy keychain.
+            try? deleteItem(in: .legacy)
+            #endif
+            throw SecureKeyChainItemError.itemNotFound
+        } catch SecureKeyChainItemError.unhandledError(let status) where status == errSecMissingEntitlement {
+            try updateItem(item: item, in: .legacy)
+        }
+    }
+
+    func updateItem(item : Data, in keychain: Keychain) throws {
+        let query = self.query(in: keychain)
         var attributes : [String:Any] = [:]
         attributes[kSecValueData as String] = item
         attributes[kSecAttrAccount as String] = key
