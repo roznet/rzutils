@@ -17,7 +17,7 @@ is a still picture for cards inside a scroll view (no scroll, zoom, ruler or sel
 No log axis yet. `ChartView` is thin on purpose, and needs iOS 17 / macOS 14. `swift test` on Linux builds
 only the pure targets (`#if !os(Linux)` in `Package.swift`).
 **Why, review and decisions:** `designs/stats-graphs-modernization.md` in the
-[connectstats](https://github.com/roznet/connectstats/blob/master/designs/stats-graphs-modernization.md)
+[connectstats](https://github.com/roznet/connectstats/blob/main/designs/stats-graphs-modernization.md)
 repository. That document is the source for the reasoning (§2 review of this library, §4 data
 model, §5 units, §9 decisions). This page only records what the library itself commits to.
 
